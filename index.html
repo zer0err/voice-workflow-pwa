@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e5c46">
+<title>语音工作流 PWA 测试版</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f4f7f5; color: #17352c; }
+  #app { display: flex; flex-direction: column; height: 100dvh; }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #0e5c46; color: #fff; }
+  header h1 { font-size: 16px; margin: 0; flex: 1; font-weight: 600; }
+  header button { background: rgba(255,255,255,.16); color: #fff; border: 0; border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+  #stage { flex: 1; position: relative; overflow: hidden; touch-action: none; background:
+    radial-gradient(circle, #cfddd6 1px, transparent 1px) 0 0/22px 22px, #f4f7f5; }
+  #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  #edges { position: absolute; left: 0; top: 0; overflow: visible; }
+  .node { position: absolute; width: 168px; min-height: 52px; padding: 9px 12px; border-radius: 14px;
+    background: #fff; border: 2px solid #b9cec4; box-shadow: 0 2px 8px rgba(14,60,45,.10);
+    font-size: 14px; line-height: 1.35; word-break: break-word; cursor: pointer; }
+  .node .kind { display: block; font-size: 11px; color: #5c7a6e; margin-bottom: 2px; }
+  .node.trigger { border-color: #e0a100; background: #fff8e6; }
+  .node.condition { border-color: #7b61c9; background: #f2efff; }
+  .node.notify { border-color: #2b7fd4; background: #eaf4ff; }
+  .node.ai { border-color: #d45d8c; background: #fff0f6; }
+  .node.selected { outline: 3px solid #0e5c46; }
+  .node.changed { animation: pulse 1.2s ease 2; }
+  .node.running { outline: 3px solid #e0a100; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 8px rgba(14,92,70,.25); } }
+  #empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; padding: 24px; text-align: center; color: #5c7a6e; font-size: 14px; }
+  #empty .big { font-size: 17px; color: #17352c; }
+  .chip { background: #fff; border: 1px solid #b9cec4; border-radius: 999px; padding: 7px 12px; font-size: 13px; color: #0e5c46; }
+  #zoom { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 6px; }
+  #zoom button { width: 38px; height: 38px; border-radius: 10px; border: 1px solid #b9cec4; background: #fff; font-size: 17px; }
+  #status { padding: 6px 14px; font-size: 13px; color: #5c7a6e; min-height: 28px; background: #eaf1ed; }
+  #status.err { color: #b3261e; }
+  #bar { display: flex; gap: 8px; padding: 10px; background: #fff; border-top: 1px solid #d8e4dd;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+  #text { flex: 1; border: 1px solid #b9cec4; border-radius: 12px; padding: 10px 12px; font-size: 15px; min-width: 0; }
+  #mic { width: 52px; height: 52px; border-radius: 50%; border: 0; background: #0e5c46; color: #fff; font-size: 22px; flex: none; }
+  #mic.listening { background: #b3261e; animation: pulse 1s ease infinite; }
+  #send { border: 0; border-radius: 12px; background: #0e5c46; color: #fff; padding: 0 16px; font-size: 15px; }
+  #tools { display: flex; gap: 6px; padding: 8px 10px 0; background: #fff; overflow-x: auto; }
+  #tools button { flex: none; border: 1px solid #b9cec4; background: #f4f7f5; border-radius: 999px; padding: 6px 12px; font-size: 13px; }
+  dialog { border: 0; border-radius: 16px; padding: 18px; width: min(92vw, 420px); }
+  dialog textarea { width: 100%; height: 180px; font-size: 12px; }
+  dialog button { margin-top: 10px; border: 0; border-radius: 10px; background: #0e5c46; color: #fff; padding: 9px 16px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>语音工作流 · 测试版</h1>
+    <button id="install" hidden>安装到桌面</button>
+    <button id="helpBtn">用法</button>
+  </header>
+  <div id="stage">
+    <div id="world">
+      <svg id="edges" width="10" height="10"></svg>
+      <div id="nodes"></div>
+    </div>
+    <div id="empty">
+      <div class="big">说一句话，生成流程图</div>
+      <div>点下方麦克风，或点一个例子试试</div>
+      <button class="chip example">每天早上9点抓取新闻，用AI总结，然后发到我的邮箱</button>
+      <button class="chip example">当收到新订单时，如果金额大于100就通知我，否则记录到表格</button>
+      <button class="chip example">监控竞品价格，降价了就提醒我，再生成一份报告</button>
+    </div>
+    <div id="zoom">
+      <button id="zoomIn">+</button><button id="zoomOut">−</button><button id="zoomFit">⤢</button>
+    </div>
+  </div>
+  <div id="status">测试版说明：语音识别用浏览器服务（音频会发给浏览器厂商）；流程图生成是本地规则引擎，离线可用。</div>
+  <div id="tools">
+    <button id="undo">撤销</button>
+    <button id="redo">重做</button>
+    <button id="tidy">整理一下</button>
+    <button id="simulate">模拟运行</button>
+    <button id="exportJson">导出 JSON</button>
+    <button id="exportN8n">导出 n8n</button>
+    <button id="clear">清空</button>
+  </div>
+  <div id="bar">
+    <button id="mic" aria-label="语音输入">🎤</button>
+    <input id="text" placeholder="说或输入：添加一步发送邮件…" autocomplete="off">
+    <button id="send">执行</button>
+  </div>
+</div>
+<dialog id="dlg">
+  <h3 id="dlgTitle" style="margin-top:0"></h3>
+  <div id="dlgBody"></div>
+  <button id="dlgClose">关闭</button>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>
