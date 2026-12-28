@@ -159,8 +159,14 @@ function toN8n(graph) {
   return { name: "Voice Workflow (PWA test)", nodes, connections, settings: {} };
 }
 
+/* Whisper 中文常出繁体字，转成简体再喂给规则引擎 */
+const T2S = { 聞:"闻",訊:"讯",資:"资",們:"们",來:"来",會:"会",為:"为",與:"与",對:"对",從:"从",讓:"让",給:"给",將:"将",進:"进",過:"过",沒:"没",無:"无",萬:"万",億:"亿",兩:"两",幾:"几",邊:"边",遠:"远",長:"长",週:"周",禮:"礼",號:"号",鐘:"钟",頭:"头",臉:"脸",腳:"脚",門:"门",車:"车",書:"书",畫:"画",話:"话",語:"语",詞:"词",節:"节",頁:"页",題:"题",問:"问",學:"学",習:"习",練:"练",讀:"读",寫:"写",聽:"听",說:"说",講:"讲",談:"谈",論:"论",議:"议",決:"决",計:"计",劃:"划",設:"设",圖:"图",單:"单",據:"据",證:"证",實:"实",際:"际",現:"现",狀:"状",態:"态",勢:"势",場:"场",機:"机",運:"运",產:"产",業:"业",農:"农",貿:"贸",經:"经",濟:"济",財:"财",務:"务",稅:"税",銀:"银",錢:"钱",幣:"币",價:"价",買:"买",賣:"卖",貨:"货",質:"质",檢:"检",測:"测",試:"试",驗:"验",審:"审",許:"许",規:"规",則:"则",律:"律",權:"权",義:"义",責:"责",擔:"担",負:"负",點:"点",郵:"邮",發:"发",總:"总",結:"结",刪:"删",這:"这",個:"个",麼:"么",錄:"录",轉:"转",圖:"图",臺:"台",灣:"湾",監:"监",測:"测",價:"价",錢:"钱",額:"额",訂:"订",單:"单",時:"时",間:"间",開:"开",關:"关",閉:"闭",啟:"启",動:"动",處:"处",理:"理",數:"数",據:"据",庫:"库",檔:"档",備:"备",份:"份",匯:"汇",報:"报",告:"告",審:"审",核:"核",確:"确",認:"认",請:"请",問:"问",題:"题",應:"应",該:"该",還:"还",進:"进",過:"过",後:"后",前:"前",裡:"里",內:"内",外:"外",連:"连",線:"线",網:"网",頁:"页",視:"视",頻:"频",聲:"声",語:"语",話:"话",說:"说",聽:"听",寫:"写",讀:"读",譯:"译",簡:"简",繁:"繁",體:"体",國:"国",際:"际",區:"区",域:"域",場:"场",廠:"厂",廣:"广",東:"东",西:"西",南:"南",北:"北",長:"长",門:"门",問:"问",閃:"闪",電:"电",腦:"脑",機:"机",器:"器",軟:"软",硬:"硬",盤:"盘",鍵:"键",鼠:"鼠",標:"标",顯:"显",示:"示",隱:"隐",藏:"藏",選:"选",擇:"择",項:"项",目:"目",錄:"录",曆:"历",歷:"历",經:"经",驗:"验",證:"证",號:"号",碼:"码",帳:"账",戶:"户",權:"权",限:"限",設:"设",置:"置",預:"预",覽:"览",編:"编",輯:"辑",刪:"删",除:"除",複:"复",製:"制",貼:"贴",剪:"剪",復:"复",原:"原",撤:"撤",銷:"销",重:"重",做:"做",清:"清",空:"空",導:"导",出:"出",匯:"汇",入:"入" };
+function convertZh(text) {
+  return text.replace(/\s+/g, "").split("").map(c => T2S[c] || c).join("");
+}
+
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { parseGenerate, parseEdit, findNode, layout, toN8n, detectKind };
+  module.exports = { parseGenerate, parseEdit, findNode, layout, toN8n, detectKind, convertZh };
 }
 
 /* ---------- UI ---------- */
@@ -366,10 +372,24 @@ if (typeof document !== "undefined") {
   input.addEventListener("keydown", e => { if (e.key === "Enter") submit(); });
   document.querySelectorAll(".example").forEach(b => b.onclick = () => applyCommand(b.textContent));
 
+  /* 语音识别双模式：浏览器服务（快、需连 Google）/ 本地 Whisper 模型（离线、首次下载约80MB） */
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recog = null, listening = false;
-  $("mic").onclick = () => {
-    if (!SR) return status("这个浏览器不支持语音识别，请用 Chrome，或打字输入。", true);
+  let asrMode = localStorage.getItem("vw-asr-mode") || "browser";
+  const setAsrMode = m => {
+    asrMode = m; localStorage.setItem("vw-asr-mode", m);
+    $("asrToggle").textContent = "识别：" + (m === "local" ? "本地模型" : "浏览器");
+  };
+  $("asrToggle").onclick = () => {
+    setAsrMode(asrMode === "local" ? "browser" : "local");
+    status(asrMode === "local"
+      ? "已切本地模型识别：点麦克风开始录音，再点一次结束并识别（首次需下载约80MB模型）"
+      : "已切浏览器识别：点麦克风说话，说完自动执行");
+  };
+  setAsrMode(asrMode);
+
+  function browserListen() {
+    if (!SR) { setAsrMode("local"); return localListen(); }
     if (listening) { recog.stop(); return; }
     recog = new SR();
     recog.lang = "zh-CN"; recog.interimResults = true; recog.continuous = false;
@@ -380,10 +400,107 @@ if (typeof document !== "undefined") {
       input.value = final || interim;
       if (final) { input.value = ""; applyCommand(final); }
     };
-    recog.onerror = e => status("语音识别出错：" + e.error + "（检查麦克风权限/网络）", true);
+    recog.onerror = e => {
+      if (e.error === "network" || e.error === "service-not-allowed") {
+        setAsrMode("local");
+        status("浏览器语音服务连不上（" + e.error + "），已自动切本地模型。再点一次麦克风开始，首次会下载约80MB模型。", true);
+      } else if (e.error !== "aborted" && e.error !== "no-speech") {
+        status("语音识别出错：" + e.error, true);
+      }
+    };
     recog.onend = () => { listening = false; $("mic").classList.remove("listening"); };
     try { recog.start(); } catch (e) { status("语音启动失败：" + e.message, true); }
-  };
+  }
+
+  let transcriber = null, transcriberLoading = null;
+  async function loadLocalModel() {
+    if (transcriber) return transcriber;
+    if (transcriberLoading) return transcriberLoading;
+    transcriberLoading = (async () => {
+      status("正在下载本地识别模型（约80MB，首次较慢，请保持联网）…");
+      const { pipeline, env } = await import("https://unpkg.com/@huggingface/transformers@3.7.5/dist/transformers.min.js");
+      env.allowLocalModels = false;
+      const progress = p => {
+        if (p.status === "progress" && p.total) {
+          status(`下载模型 ${p.file || ""} ${Math.round(p.loaded / p.total * 100)}%（约80MB，首次较慢）`);
+        }
+      };
+      const opts = { dtype: "q8", progress_callback: progress };
+      try {
+        transcriber = await pipeline("automatic-speech-recognition", "onnx-community/whisper-base",
+          { ...opts, device: navigator.gpu ? "webgpu" : "wasm" });
+      } catch (e) {
+        status("GPU 模式失败，改用 CPU 模式加载模型…");
+        transcriber = await pipeline("automatic-speech-recognition", "onnx-community/whisper-base",
+          { ...opts, device: "wasm" });
+      }
+      status("本地模型就绪，之后离线也能识别");
+      return transcriber;
+    })();
+    try { return await transcriberLoading; }
+    catch (e) { transcriberLoading = null; throw e; }
+  }
+
+  let recorder = null, recordChunks = [], recordTimer = null;
+  async function localListen() {
+    if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+    let model;
+    try { model = await loadLocalModel(); }
+    catch (e) {
+      return status("本地模型下载失败：" + (e.message || e) + "。检查网络后重试，或点输入框用输入法语音输入。", true);
+    }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e) { return status("麦克风打开失败：" + e.message, true); }
+    recordChunks = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = e => { if (e.data.size) recordChunks.push(e.data); };
+    recorder.onstop = async () => {
+      clearTimeout(recordTimer);
+      stream.getTracks().forEach(t => t.stop());
+      $("mic").classList.remove("listening");
+      status("本地识别中…");
+      try {
+        const blob = new Blob(recordChunks, { type: recorder.mimeType || "audio/webm" });
+        const audio = await decodeTo16k(blob);
+        if (audio.length < 1600) return status("录音太短，再说一次", true);
+        const out = await model(audio, { language: "chinese", task: "transcribe", chunk_length_s: 30 });
+        const text = convertZh((out.text || "").trim());
+        if (!text) return status("没识别出内容，靠近麦克风再说一次", true);
+        status("识别到：" + text);
+        applyCommand(text);
+      } catch (e) {
+        status("本地识别失败：" + (e.message || e), true);
+      }
+    };
+    recorder.start();
+    $("mic").classList.add("listening");
+    status("录音中…说完再点一次麦克风结束（最长20秒）");
+    recordTimer = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, 20000);
+  }
+
+  async function decodeTo16k(blob) {
+    const buf = await blob.arrayBuffer();
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const decoded = await ctx.decodeAudioData(buf);
+    const ch0 = decoded.getChannelData(0);
+    let mono = ch0;
+    if (decoded.numberOfChannels > 1) {
+      const ch1 = decoded.getChannelData(1);
+      mono = new Float32Array(ch0.length);
+      for (let i = 0; i < ch0.length; i++) mono[i] = (ch0[i] + ch1[i]) / 2;
+    }
+    const ratio = decoded.sampleRate / 16000;
+    const out = new Float32Array(Math.floor(mono.length / ratio));
+    for (let i = 0; i < out.length; i++) {
+      const pos = i * ratio, idx = Math.floor(pos), frac = pos - idx;
+      out[i] = mono[idx] * (1 - frac) + (mono[idx + 1] || mono[idx]) * frac;
+    }
+    ctx.close();
+    return out;
+  }
+
+  $("mic").onclick = () => { asrMode === "local" ? localListen() : browserListen(); };
 
   $("undo").onclick = doUndo;
   $("redo").onclick = doRedo;
@@ -399,7 +516,7 @@ if (typeof document !== "undefined") {
       "修改：添加一步发送邮件 / 在总结后面加一步翻译 / 把抓取新闻改成抓取RSS / 删除最后一步<br>" +
       "其他：整理一下 / 撤销 / 清空 / 导出 n8n<br><br>" +
       "点节点可选中，再说“删除这个”。拖动画布移动，双指或按钮缩放。<br>" +
-      "测试版用本地规则引擎生成流程图（离线可用）；语音识别走浏览器服务，需要联网。";
+      "识别有两种：浏览器服务（快，需连 Google）或本地 Whisper 模型（首次下载约80MB，之后离线）。工具栏「识别」按钮可切换；浏览器识别报 network 会自动切本地。";
     $("dlg").showModal();
   };
   $("dlgClose").onclick = () => $("dlg").close();

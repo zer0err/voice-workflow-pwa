@@ -55,7 +55,7 @@
 <body>
 <div id="app">
   <header>
-    <h1>语音工作流 · 测试版</h1>
+    <h1>语音工作流 · 测试版 v2</h1>
     <button id="install" hidden>安装到桌面</button>
     <button id="helpBtn">用法</button>
   </header>
@@ -75,7 +75,7 @@
       <button id="zoomIn">+</button><button id="zoomOut">−</button><button id="zoomFit">⤢</button>
     </div>
   </div>
-  <div id="status">测试版说明：语音识别用浏览器服务（音频会发给浏览器厂商）；流程图生成是本地规则引擎，离线可用。</div>
+  <div id="status">v2：浏览器识别连不上时会自动切本地 Whisper 模型（首次下载约80MB，之后离线识别）；流程图生成是本地规则引擎。</div>
   <div id="tools">
     <button id="undo">撤销</button>
     <button id="redo">重做</button>
@@ -84,6 +84,7 @@
     <button id="exportJson">导出 JSON</button>
     <button id="exportN8n">导出 n8n</button>
     <button id="clear">清空</button>
+    <button id="asrToggle">识别：浏览器</button>
   </div>
   <div id="bar">
     <button id="mic" aria-label="语音输入">🎤</button>
